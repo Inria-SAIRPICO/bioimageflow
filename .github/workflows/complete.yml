@@ -24,6 +24,8 @@ on:
         options:
           - all
           - stardist
+          - cellpose3
+          - cellpose-sam
           - instanseg
           - nagini-api
           - laptrack

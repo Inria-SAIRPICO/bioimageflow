@@ -76,6 +76,8 @@ class InstanSegSegment(ProcessingTool):
         named: bool,
     ) -> _CachedModel:
         cached = self._cached_model
+        # Include content metadata and device in the cache identity so updated
+        # local weights or a device change cannot reuse an incompatible model.
         if cached is None or (cached.source, cached.device, cached.metadata) != (
             model_source, device, metadata
         ):
@@ -328,6 +330,8 @@ def _instanseg_labels(prediction: Any) -> Any:
     if hasattr(prediction, "detach"):
         prediction = prediction.detach().cpu().numpy()
     labels = np.asarray(prediction)
+    # Drop only singleton batch/target prefixes; squeezing every singleton axis
+    # would also remove valid one-pixel spatial dimensions.
     if labels.ndim > 2 and all(size == 1 for size in labels.shape[:-2]):
         labels = labels.reshape(labels.shape[-2:])
     if labels.ndim != 2:
@@ -354,6 +358,8 @@ def _digest_path(path: Path) -> str:
     if path.is_file():
         return _sha256_file(path)
     digest = hashlib.sha256()
+    # Hash relative paths as well as bytes in a stable order so provenance tracks
+    # the bundle's structure without depending on its absolute install location.
     for child in sorted(candidate for candidate in path.rglob("*") if candidate.is_file()):
         digest.update(child.relative_to(path).as_posix().encode())
         digest.update(bytes.fromhex(_sha256_file(child)))

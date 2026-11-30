@@ -1,5 +1,6 @@
 """Ordinary raster, OME-TIFF, and OME-Zarr conversion tools."""
 
+import math
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -19,7 +20,7 @@ from bioimageflow_core import (
 from ._axes import normalize_axis_order, select_indices
 from ._raster import read_raster, read_scene, write_raster
 from .environments import bioio_env
-from .metadata import inspect_image, usable_axis_order
+from .metadata import ImageMetadata, inspect_image, usable_axis_order
 
 
 class ConvertImageFormat(ProcessingTool):
@@ -181,7 +182,13 @@ class ConvertToOmeZarr(ProcessingTool):
         return self.Outputs(output_image=output_path)
 
 
-def write_ome_tiff(data: Any, output_path: Path | str, axes: str) -> Path:
+def write_ome_tiff(
+    data: Any,
+    output_path: Path | str,
+    axes: str,
+    *,
+    calibration: ImageMetadata | None = None,
+) -> Path:
     import numpy as np
     import tifffile
 
@@ -195,11 +202,20 @@ def write_ome_tiff(data: Any, output_path: Path | str, axes: str) -> Path:
     elif array.ndim >= 3:
         # Avoid tifffile interpreting a ZYX volume whose X size is 3 or 4 as RGB(A).
         kwargs["photometric"] = "minisblack"
+    metadata: dict[str, Any] = {"axes": normalized_axes}
+    if calibration is not None:
+        for axis in "XYZ":
+            size = calibration.pixel_sizes[axis]
+            if axis in normalized_axes and size is not None:
+                if not math.isfinite(size) or size <= 0:
+                    raise ValueError(f"Physical {axis} size must be finite and positive.")
+                metadata[f"PhysicalSize{axis}"] = size
+                metadata[f"PhysicalSize{axis}Unit"] = calibration.pixel_size_units[axis]
     tifffile.imwrite(
         path,
         array,
         ome=True,
-        metadata={"axes": normalized_axes},
+        metadata=metadata,
         **kwargs,
     )
     return path
@@ -230,6 +246,8 @@ def write_ome_zarr(
     )
     writer.write_full_volume(array)
     if verify:
+        # Reopen lazily to check the reader's shape and dtype interpretation
+        # without materializing a second full image for verification.
         reopened = BioImage(path)
         reopened_data = reopened.get_image_dask_data(normalized_axes)
         if tuple(reopened_data.shape) != tuple(array.shape):
@@ -250,6 +268,8 @@ def _resolve_axes(
     shape: tuple[int, ...],
     explicit_axes: str | None,
 ) -> str:
+    # An explicit layout takes precedence; otherwise only unambiguous reader
+    # metadata is safe to promote into an OME dimension declaration.
     if explicit_axes is not None:
         return normalize_axis_order(explicit_axes, shape)
     metadata_axes = usable_axis_order(inspect_image(input_image))

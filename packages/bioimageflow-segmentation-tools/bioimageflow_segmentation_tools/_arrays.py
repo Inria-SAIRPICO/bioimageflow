@@ -44,6 +44,8 @@ def validate_labels(
         raise ValueError(f"{name} must contain integer label IDs.")
     if np.any(array < 0):
         raise ValueError(f"{name} must not contain negative label IDs.")
+    # Validate before casting: uint32 conversion would wrap oversized IDs and
+    # could silently merge distinct objects or turn an object into background.
     maximum = int(array.max(initial=0))
     if maximum > np.iinfo(np.uint32).max:
         raise ValueError(f"{name} contains a label ID that does not fit in uint32.")
@@ -64,9 +66,12 @@ def relabel_sequential(labels: Any, *, min_size: int = 0) -> tuple[Any, int]:
 
     source = validate_labels(labels)
     values, inverse, counts = np.unique(source, return_inverse=True, return_counts=True)
+    # Count pixels across each entire label, including disconnected components
+    # with the same ID; this filters objects without splitting them.
     retained = (values > 0) & (counts >= min_size)
     mapped_values = np.zeros(values.shape, dtype=np.uint32)
     mapped_values[retained] = np.arange(1, int(retained.sum()) + 1, dtype=np.uint32)
+    # Map compact unique-value indices rather than allocating up to max(label).
     output = mapped_values[inverse].reshape(source.shape)
     return output, int(retained.sum())
 
@@ -78,6 +83,7 @@ def write_labels(path: Path, labels: Any) -> None:
 
     array = validate_labels(labels).astype(np.uint32, copy=False)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # A stack with three or four planes must remain scalar labels, not RGB(A).
     kwargs = {"photometric": "minisblack"} if array.ndim >= 3 else {}
     iio.imwrite(str(path), array, **kwargs)
 

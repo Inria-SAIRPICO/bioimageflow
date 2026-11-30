@@ -25,6 +25,7 @@ def normalize_axis_order(axis_order: str, shape: tuple[int, ...]) -> str:
     if len(set(normalized)) != len(normalized):
         raise ValueError(f"Axis order {axis_order!r} contains duplicate axes.")
     if "S" in normalized:
+        # Interleaved RGB(A) samples are distinct from a scientific channel axis C.
         sample_axis = normalized.index("S")
         if sample_axis != len(normalized) - 1:
             raise ValueError("Sample axis 'S' must be the final axis.")
@@ -67,6 +68,8 @@ def select_indices(
         _validate_index(axis, index, int(data.shape[axis_index]))
         selectors[axis_index] = index
         selected_axes.add(axis)
+    # Integer indexing removes dimensions; build one selector against the original
+    # order so selecting one axis cannot shift the positions of later selections.
     remaining_axes = "".join(axis for axis in normalized if axis not in selected_axes)
     return data[tuple(selectors)], remaining_axes
 
@@ -91,6 +94,8 @@ def select_axis_range(
     if stop is not None:
         _validate_bound(axis, "range stop", stop)
     normalized_stop = axis_size if stop is None else stop
+    # NumPy slices silently clip out-of-bounds ranges; reject them here so an
+    # invalid workflow selection cannot appear to succeed with truncated data.
     if start < 0:
         raise IndexError(f"{axis} range start {start} must be non-negative.")
     if normalized_stop < 0:

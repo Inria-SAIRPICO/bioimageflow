@@ -89,3 +89,33 @@ def test_imageio_header_evidence_preserves_partial_axes(
     assert metadata.axes == expected
     assert metadata.shape == shape
     assert metadata.pixel_size_units == {"X": None, "Y": None, "Z": None}
+
+
+@pytest.mark.parametrize("planes", [3, 4])
+def test_select_channel_preserves_zcyx_voxel_geometry(tmp_path, planes):
+    from bioimageflow_io_tools import SelectChannel
+
+    image = np.arange(planes * 4 * 6 * 8, dtype=np.uint16).reshape(planes, 4, 6, 8)
+    source = tmp_path / "multichannel.ome.tiff"
+    tifffile.imwrite(
+        source, image, photometric="minisblack",
+        metadata={
+            "axes": "ZCYX",
+            "PhysicalSizeX": 170, "PhysicalSizeXUnit": "nm",
+            "PhysicalSizeY": 0.17, "PhysicalSizeYUnit": "µm",
+            "PhysicalSizeZ": 0.5, "PhysicalSizeZUnit": "µm",
+        },
+    )
+    destination = tmp_path / "selected.tif"
+    SelectChannel().process_row(Arguments(
+        input_image=source, output_image=destination, layout="ZCYX", channel=1,
+    ))
+    metadata = inspect_image(destination)
+    assert metadata.axes == "ZYX"
+    assert metadata.pixel_sizes == {"X": 170.0, "Y": 0.17, "Z": 0.5}
+    assert metadata.pixel_size_units == {"X": "nm", "Y": "µm", "Z": "µm"}
+    np.testing.assert_array_equal(tifffile.imread(destination), image[:, 1])
+    with pytest.raises(ValueError, match="differs from calibrated TIFF axes"):
+        SelectChannel().process_row(Arguments(
+            input_image=source, output_image=destination, layout="CZYX", channel=1,
+        ))

@@ -25,5 +25,6 @@ tools/threshold_segment
 tools/watershed_segment
 workflows/bbbc038_segmentation_benchmark
 workflows/instanseg_cell_segmentation
+workflows/intranuclear_filament_candidates
 workflows/nagini3d_caps_segmentation
 ```

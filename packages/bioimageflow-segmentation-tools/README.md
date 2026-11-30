@@ -4,9 +4,9 @@ Segmentation-focused tool package for BioImageFlow.
 
 ## Tools
 
-- `Cellpose3`: Cellpose v3 pretrained model wrapper.
-- `CellposeSAM`: Cellpose-SAM pretrained model wrapper.
-- `StarDistSegmenter`: StarDist 2D pretrained model wrapper.
+- `Cellpose3`: Cellpose v3 pretrained model wrapper for 2D images and 3D volumes.
+- `CellposeSAM`: Cellpose-SAM pretrained model wrapper for 2D images and 3D volumes.
+- `StarDistSegmenter`: StarDist 2D/3D pretrained model wrapper.
 - `InstanSegSegment`: selected-target nuclei or cell segmentation with named or local InstanSeg models.
 - `Nagini3DSegment`: volumetric NAGINI-3D segmentation with probability, parametric surfaces, and curvature outputs.
 - `ThresholdSegment`: threshold an intensity image and label connected foreground objects.
@@ -16,6 +16,9 @@ Segmentation-focused tool package for BioImageFlow.
 - `DistanceWatershedSegment`: split foreground with marker-free distance-transform watershed.
 - `SplitTouchingObjects`: split clumped labels using distance-transform watershed.
 - `FilterLabels`: remove labels by area, border contact, intensity, and shape constraints.
+- `EnhanceIntranuclearVolume`: feature response, filled nuclear interiors, and boundary distance from calibrated volumes.
+- `FilterIntranuclearShapes`: per-slice hysteresis, physical XY shape filtering, and nuclear rim exclusion.
+- `GroupIntranuclearCandidates`: neighboring-slice support, geometric group labels, measurements, and a review montage.
 - `PostprocessLabels`: remove small labels and relabel label images sequentially.
 
 Classical connected-component tools use face connectivity by default and treat `image > threshold` as foreground when `above` is enabled. Label inputs are validated as finite, integral, non-negative arrays, and object counts are based on distinct positive IDs rather than the largest ID.
@@ -26,6 +29,14 @@ Classical image dependencies and heavy model dependencies are declared in worker
 `Cellpose3`, `CellposeSAM`, and `StarDistSegmenter` lazily keep one model per worker-side tool instance.
 Repeated calls with the same model selection reuse the weights; changing `model_type` or `model_name` replaces the cached model, and `clear_model_cache()` releases it explicitly.
 Applications can invalidate remote worker caches by stopping the corresponding Wetlands environment.
+
+For volumetric Cellpose segmentation, set `do_3D=True` and use ZYX input, CZYX with `channel_axis="first"`, or ZYXC with `channel_axis="last"`.
+Use `anisotropy_from_metadata=True` on calibrated OME-TIFF or supply the native Z/XY voxel spacing ratio explicitly.
+Both wrappers support integer XY mean pooling, per-channel global percentile normalization, runtime resampling control, minimum object size, and 3D flow smoothing.
+The UInt32 masks retain native axes, integer IDs, and available physical calibration.
+Cellpose3 retains the faster `cellpose==3.1.1.1` runtime, which already supports 3D.
+For StarDist volumes, select `model_name="3D_demo"` with the same supported volume layouts.
+Existing 2D defaults are preserved.
 
 ## NAGINI-3D license boundary
 

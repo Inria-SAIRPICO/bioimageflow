@@ -56,9 +56,19 @@ _TASK_API_IDENTITIES = tuple(
     )
     for name in names
 )
-MODEL_GATES = ("stardist", "instanseg", "nagini-api", "laptrack")
+MODEL_GATES = ("stardist", "cellpose3", "cellpose-sam", "instanseg", "nagini-api", "laptrack")
 WETLANDS_GATES = ("wetlands-local", "wetlands-published")
 GATES = {
+    "cellpose3": RuntimeGate(
+        _SEGMENTATION + "test_volumetric_models.py::test_real_models_return_volume_masks[cellpose3]",
+        "bioimageflow_segmentation_tools", "Cellpose3",
+        "packages/bioimageflow-segmentation-tools",
+    ),
+    "cellpose-sam": RuntimeGate(
+        _SEGMENTATION + "test_volumetric_models.py::test_real_models_return_volume_masks[cellpose-sam]",
+        "bioimageflow_segmentation_tools", "CellposeSAM",
+        "packages/bioimageflow-segmentation-tools",
+    ),
     "stardist": RuntimeGate(
         _SEGMENTATION + "test_execution.py::test_stardist_runtime_segments_tiny_synthetic_image",
         "bioimageflow_segmentation_tools", "StarDistSegmenter",

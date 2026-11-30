@@ -182,7 +182,7 @@ requires-dist = [
 
 [[package]]
 name = "bioimageflow-io-tools"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "packages/bioimageflow-io-tools" }
 dependencies = [
     { name = "bioimageflow-core" },
@@ -258,7 +258,7 @@ requires-dist = [{ name = "bioimageflow-core", editable = "packages/bioimageflow
 
 [[package]]
 name = "bioimageflow-segmentation-tools"
-version = "0.4.0"
+version = "0.5.0"
 source = { editable = "packages/bioimageflow-segmentation-tools" }
 dependencies = [
     { name = "bioimageflow-core" },

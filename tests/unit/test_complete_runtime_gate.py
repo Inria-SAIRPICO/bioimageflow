@@ -80,7 +80,7 @@ def test_complete_workflow_validates_before_resources_and_keeps_selected_recipe_
         tool = getattr(__import__(gate.GATES[selected].package), gate.GATES[selected].tool)
         assert plan["requirements"] == tool.environment.dependencies["pip"]
         assert plan["python"] == tool.environment.dependencies["python"]
-        assert plan["direct"] is (selected != "stardist")
+        assert plan["direct"] is (selected in {"instanseg", "nagini-api", "laptrack"})
 
 
 @pytest.mark.parametrize("selected", ["instanseg", "sairpico"])
