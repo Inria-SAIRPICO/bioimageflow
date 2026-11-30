@@ -1,7 +1,6 @@
 # SelectChannel
 
-`SelectChannel` selects one zero-based `C` index from an image using the
-declared layout string.
+`SelectChannel` selects one zero-based `C` index from an image using the declared layout string.
 
 ## Inputs
 
@@ -41,8 +40,10 @@ SelectChannel().process_row(
 
 ## Expected Results
 
-The selected channel is written with all non-C axes preserved. Missing C axes,
-invalid layouts, or out-of-range indexes raise errors.
+The selected channel is written with all remaining axes preserved.
+For calibrated TIFF input, the declared layout must agree with known source axes and the output destination must be TIFF.
+The tool writes OME metadata with the original sizes and units for each retained spatial axis.
+A calibrated `ZCYX` stack therefore produces calibrated scalar `ZYX`, including stacks with three or four planes.
 
 ## Failure Modes
 

@@ -16,7 +16,7 @@ Ordinary image tools use ImageIO, NumPy, and tifffile from the shared worker env
 - `ConvertToOmeZarr`
 - `SelectScene`
 - `SelectTimepoint`
-- `SelectChannel`
+- `SelectChannel`: select a zero-based channel and preserve spatial axes, voxel sizes, and units for calibrated TIFF.
 - `SelectZRange`
 - `SelectDimensions`
 

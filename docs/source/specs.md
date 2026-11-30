@@ -2230,7 +2230,8 @@ Applications must not inspect or mutate `_envs` or `_launch_configs`.
 A retained worker process preserves imported libraries, CUDA process state, module registries, and the cached `ProcessingTool` instance.
 It does not cache objects that tool code reconstructs inside `process_row` or `process_batch`.
 The first-party `Cellpose3`, `CellposeSAM`, and `StarDistSegmenter` tools therefore lazily cache one model on their worker-side tool instance.
-Cellpose caches by `model_type`, StarDist caches by `model_name`, and inference-only arguments do not invalidate the model.
+Cellpose3 caches by `model_type`, CellposeSAM caches by `pretrained_model`, and StarDist caches by `model_name`.
+Inference-only arguments such as Cellpose sampling, thresholds, normalization, and flow smoothing are evaluated per row without invalidating the cached model.
 Changing the model key replaces the single cached reference, while `clear_model_cache()` provides explicit invalidation without accumulating an unbounded set of GPU models.
 `clear_model_cache()` affects the tool instance in the current process; an orchestrator application invalidates remote worker caches by stopping that environment through `WetlandsEnvManager.stop()` or by closing its owning engine.
 Other heavy tools remain responsible for applying the same pattern to objects they construct inside their processing methods.

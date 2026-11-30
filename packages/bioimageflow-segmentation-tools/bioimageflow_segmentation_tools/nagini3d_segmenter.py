@@ -242,6 +242,8 @@ class Nagini3DSegment(ProcessingTool):
             curvature_positions = _as_numpy(curvature_positions)
             curvature_values = _as_numpy(curvature_values)
         else:
+            # Skip the curvature sampler for empty segmentations but retain the
+            # same named arrays in the surface archive.
             curvature_positions = np.empty((0, 3), dtype=np.float32)
             curvature_values = np.empty((0,), dtype=np.float32)
         curvature_positions, curvature_values = _validate_curvature(
@@ -325,6 +327,8 @@ def _validate_surfaces(data: Any, mask: Any, m1: int, m2: int) -> dict[str, Any]
     arrays = {name: _numeric_array(data[name], name) for name in names}
     count = object_count(mask)
     labels = np.unique(mask)
+    # Surface row i describes label i + 1; sparse or reordered mask IDs would
+    # make the geometric outputs ambiguous even if their shapes matched.
     if not np.array_equal(labels[labels > 0], np.arange(1, count + 1)):
         raise ValueError("NAGINI-3D surface rows require mask object labels 1 through N.")
     centers, parameters = arrays["centers"], arrays["params"]
@@ -414,6 +418,8 @@ def _digest_directory(path: Path) -> str:
     import hashlib
 
     digest = hashlib.sha256()
+    # Include configuration and thresholds as well as weights: all can change
+    # inference results while the model bundle directory keeps the same name.
     for child in sorted(candidate for candidate in path.rglob("*") if candidate.is_file()):
         digest.update(child.relative_to(path).as_posix().encode())
         digest.update(bytes.fromhex(_sha256_file(child)))

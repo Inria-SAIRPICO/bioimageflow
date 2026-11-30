@@ -62,10 +62,14 @@ def _distance_watershed(mask: Any, min_distance: int) -> tuple[Any, int]:
             1, len(peak_coordinates) + 1, dtype=np.uint32
         )
     else:
+        # If peak detection yields no seeds, retain connected foreground regions
+        # as markers so watershed still has a defined starting segmentation.
         markers = np.asarray(measure.label(foreground, connectivity=1)).astype(
             "uint32", copy=False
         )
 
+    # Negation makes object interiors basins; the mask prevents growth into
+    # background while peaks seed separate objects inside touching foreground.
     labels = np.asarray(watershed(-distance, markers, mask=foreground)).astype(
         "uint32", copy=False
     )
@@ -564,6 +568,8 @@ class SplitTouchingObjects(ProcessingTool):
         output = np.zeros(source.shape, dtype=np.uint32)
         next_label = 1
         for region in regionprops(source):
+            # Split each original label independently, even when bounding boxes
+            # overlap; neighboring source objects must never merge during splitting.
             source_view = source[region.slice]
             split, _ = _distance_watershed(
                 source_view == region.label,
@@ -572,6 +578,8 @@ class SplitTouchingObjects(ProcessingTool):
             split_count = object_count(split)
             output_view = output[region.slice]
             foreground = split > 0
+            # Local watershed IDs restart at one; offset them into the output's
+            # global ID range while leaving background and other regions intact.
             output_view[foreground] = split[foreground] + (next_label - 1)
             next_label += split_count
 
@@ -789,6 +797,7 @@ def _touches_border(bbox: tuple[int, ...], shape: tuple[int, ...]) -> bool:
     ndim = len(shape)
     starts = bbox[:ndim]
     stops = bbox[ndim:]
+    # Regionprops uses exclusive stops, so stop == axis size touches the border.
     return any(start == 0 for start in starts) or any(
         stop == size for stop, size in zip(stops, shape, strict=True)
     )

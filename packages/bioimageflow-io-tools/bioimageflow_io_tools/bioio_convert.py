@@ -81,6 +81,8 @@ class BioIOConvertImage(ProcessingTool):
             "T": arguments.timepoint,
         }
         selected_axes = [axis for axis, index in selections.items() if index is not None]
+        # BioIO receives selected indices separately; their axes must be absent
+        # from the requested output order because integer selection removes them.
         output_order = remaining_axis_order(requested_order, selected_axes)
         dim_kwargs = {
             axis: _validate_bioio_index(image, axis, index)

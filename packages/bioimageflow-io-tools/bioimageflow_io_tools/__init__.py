@@ -47,6 +47,8 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
+    # Load only the requested declaration module; reader and writer runtimes
+    # remain local imports inside the tools that use them.
     try:
         module_name, attribute_name = _EXPORTS[name]
     except KeyError as exc:

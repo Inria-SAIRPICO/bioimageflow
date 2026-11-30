@@ -18,14 +18,15 @@ from bioimageflow_core import (
     Template,
 )
 
-from ._arrays import (
-    finite_float,
-    integer_parameter,
-    object_count,
-    validate_image,
-    validate_labels,
-    write_labels,
+from ._arrays import finite_float, integer_parameter, object_count, validate_image
+from ._cellpose import (
+    CellposeSamplingInputs,
+    cellpose_layout,
+    prepare_cellpose,
+    restore_cellpose_labels,
 )
+from ._tiff import read_image, write_scalar_tiff
+
 
 cellpose_v3_env = EnvironmentSpec(
     name="segmentation-cellpose-v3",
@@ -49,7 +50,7 @@ class Cellpose3(ProcessingTool):
     display_name = "Cellpose 3"
     documentation = (
         "Segment cells or nuclei using Cellpose v3 pretrained models such as "
-        "'cyto3' and 'nuclei'. Produces a labeled mask image."
+        "'cyto3' and 'nuclei' in 2D or 3D. Produces a labeled mask image."
     )
     category = Category.SEGMENTATION
     tags = ["segmentation", "cellpose", "cellpose3", "deep learning"]
@@ -76,16 +77,21 @@ class Cellpose3(ProcessingTool):
             self._model_cache_key = model_type
         return self._cached_model
 
-    class Inputs(IOModel):
+    class Inputs(CellposeSamplingInputs):
         input_image: Annotated[
             Path,
             ImageSpec(
                 semantics={Semantic.INTENSITY},
-                layouts={Layout.PLANAR, Layout.PLANAR_CHANNEL},
+                layouts={
+                    Layout.PLANAR,
+                    Layout.PLANAR_CHANNEL,
+                    Layout.VOLUMETRIC,
+                    Layout.VOLUMETRIC_CHANNEL,
+                },
             ),
             GUIMeta(
                 display_name="Input image",
-                description="2D intensity image to segment, optionally with channels.",
+                description="2D or 3D intensity image, optionally with channels. Enable do_3D for volumes.",
                 connectable=Connectable.BY_DEFAULT,
             ),
         ]
@@ -94,8 +100,8 @@ class Cellpose3(ProcessingTool):
             GUIMeta(
                 display_name="Object diameter",
                 description=(
-                    "Approximate object diameter in pixels. Set to 0 for "
-                    "Cellpose size estimation."
+                    "Approximate object diameter in native XY pixels. Set to 0 for "
+                    "2D size estimation or the model default diameter in 3D."
                 ),
                 min=0.0,
                 max=500.0,
@@ -139,11 +145,29 @@ class Cellpose3(ProcessingTool):
                 group="channels",
             ),
         ] = 0
+        do_3D: Annotated[
+            bool,
+            GUIMeta(
+                display_name="3D segmentation",
+                description="Segment a ZYX volume, optionally with channels first or last.",
+                group="general",
+            ),
+        ] = False
+        anisotropy: Annotated[
+            float,
+            GUIMeta(
+                display_name="Z anisotropy",
+                description="Native Z spacing divided by native XY spacing, unless metadata-derived anisotropy is enabled.",
+                min=0.01,
+                step=0.1,
+                group="advanced",
+            ),
+        ] = 1.0
         channel_axis: Annotated[
             Literal["first", "last"],
             GUIMeta(
                 display_name="Channel axis",
-                description="Location of the channel axis in three-dimensional input images.",
+                description="Channel axis for CYX/YXC (2D) or CZYX/ZYXC (3D) images.",
                 group="channels",
             ),
         ] = "last"
@@ -153,7 +177,7 @@ class Cellpose3(ProcessingTool):
                 display_name="Flow threshold",
                 description=(
                     "Maximum allowed flow reconstruction error. Increase to keep "
-                    "more ROIs; decrease to reject more ill-shaped ROIs."
+                    "more ROIs; decrease to reject more ill-shaped ROIs. Used only in 2D."
                 ),
                 min=0.0,
                 max=1.0,
@@ -181,7 +205,7 @@ class Cellpose3(ProcessingTool):
             Path,
             ImageSpec(
                 semantics={Semantic.LABEL},
-                layouts={Layout.PLANAR},
+                layouts={Layout.PLANAR, Layout.VOLUMETRIC},
             ),
             GUIMeta(
                 display_name="Segmentation mask",
@@ -197,17 +221,24 @@ class Cellpose3(ProcessingTool):
         ]
 
     def process_row(self, arguments: Arguments, *, context: Any = None) -> Any:
-        import imageio.v3 as iio
-
-        image = validate_image(
-            iio.imread(str(arguments.input_image)),
-            name="input_image",
-            dimensions=(2, 3),
+        image, metadata = read_image(arguments.input_image)
+        image = validate_image(image, name="input_image", dimensions=(2, 3, 4))
+        do_3D = getattr(arguments, "do_3D", False)
+        channel_axis, z_axis, expected_shape = cellpose_layout(
+            image, do_3D=do_3D, channel_axis=str(arguments.channel_axis)
         )
-        diameter_value = finite_float(arguments.diameter, name="diameter")
-        if diameter_value < 0:
-            raise ValueError("diameter must be greater than or equal to zero.")
-        diameter = diameter_value if diameter_value > 0 else None
+        spatial_axes = "ZYX" if do_3D else "YX"
+        axes = spatial_axes
+        if channel_axis is not None:
+            axes = f"C{axes}" if channel_axis == 0 else f"{axes}C"
+        image, factor, settings = prepare_cellpose(
+            image,
+            arguments,
+            axes=axes,
+            metadata=metadata,
+            channel_axis=channel_axis,
+            do_3D=do_3D,
+        )
         model_type = str(arguments.model_type).strip()
         if not model_type:
             raise ValueError("model_type must not be empty.")
@@ -218,21 +249,14 @@ class Cellpose3(ProcessingTool):
         )
         if channel > 3 or nuclear_channel > 3:
             raise ValueError("channel and nuclear_channel must be between 0 and 3.")
-        if image.ndim == 2 and (channel != 0 or nuclear_channel != 0):
-            raise ValueError("2D grayscale input requires channel=0 and nuclear_channel=0.")
-        channel_axis_name = str(arguments.channel_axis)
-        if channel_axis_name not in {"first", "last"}:
-            raise ValueError("channel_axis must be 'first' or 'last'.")
-        channel_axis = None
-        expected_shape = image.shape
-        if image.ndim == 3:
-            channel_axis = 0 if channel_axis_name == "first" else 2
+        if channel_axis is None and (channel != 0 or nuclear_channel != 0):
+            raise ValueError(
+                "Grayscale input requires channel=0 and nuclear_channel=0."
+            )
+        if channel_axis is not None:
             channel_count = image.shape[channel_axis]
-            if channel_count < 1 or channel_count > 4:
-                raise ValueError(
-                    "Three-dimensional Cellpose input must have one to four channels "
-                    f"on the declared channel axis; got shape {image.shape}."
-                )
+            # Cellpose selectors reserve 0 for grayscale/unused and use 1-based
+            # channel numbers, unlike NumPy's zero-based channel-axis indices.
             for selector_name, selector in (
                 ("channel", channel),
                 ("nuclear_channel", nuclear_channel),
@@ -242,9 +266,6 @@ class Cellpose3(ProcessingTool):
                         f"{selector_name}={selector} is out of range for "
                         f"{channel_count} channels."
                     )
-            expected_shape = tuple(
-                size for axis, size in enumerate(image.shape) if axis != channel_axis
-            )
         flow_threshold = finite_float(arguments.flow_threshold, name="flow_threshold")
         cellprob_threshold = finite_float(
             arguments.cellprob_threshold,
@@ -256,26 +277,29 @@ class Cellpose3(ProcessingTool):
             raise ValueError("cellprob_threshold must be between -6 and 6.")
 
         print(f"Performing Cellpose v3 segmentation (model={model_type})...")
+        # Model construction is cached per selection, so mapped rows reuse weights
+        # while all per-image inference settings are passed on each evaluation.
         model = self._get_model(model_type)
         masks, _, _, _ = model.eval(
             image,
-            diameter=diameter,
             channels=[channel, nuclear_channel],
             channel_axis=channel_axis,
+            z_axis=z_axis,
+            do_3D=do_3D,
             flow_threshold=flow_threshold,
             cellprob_threshold=cellprob_threshold,
+            **settings,
         )
-        masks = validate_labels(
+        labels = restore_cellpose_labels(
             masks,
+            spatial_shape=expected_shape,
+            factor=factor,
             name="Cellpose 3 mask",
-            dimensions=(2,),
-            expected_shape=expected_shape,
         )
-
-        cell_count = object_count(masks)
-        print(f"Cellpose v3: {cell_count} objects detected")
-
-        mask_path = Path(arguments.mask)
-        write_labels(mask_path, masks)
-
-        return self.Outputs(mask=mask_path, cell_count=cell_count)
+        mask_path = write_scalar_tiff(
+            arguments.mask,
+            labels,
+            spatial_axes,
+            calibration=metadata.calibration if metadata is not None else {},
+        )
+        return self.Outputs(mask=mask_path, cell_count=object_count(labels))

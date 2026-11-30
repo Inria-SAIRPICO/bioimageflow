@@ -24,7 +24,9 @@ from ._axes import (
     select_axis_range,
     select_indices,
 )
-from ._raster import read_raster, read_scene, write_raster
+from ._raster import is_ome_tiff_path, is_tiff_path, read_raster, read_scene, write_raster
+from .metadata import inspect_image, usable_axis_order
+from .writers import write_ome_tiff
 
 
 class ValidateImageLayout(ProcessingTool):
@@ -189,6 +191,8 @@ class SelectDimensions(ProcessingTool):
             axis_order=arguments.layout,
             selections={"C": arguments.channel, "Z": arguments.z, "T": arguments.timepoint},
         )
+        # Carry the reduced axis order into TIFF metadata and photometric mode;
+        # the remaining dimensions must not be reinterpreted from their shape.
         output_path = write_raster(
             selected, arguments.output_image, axes=remaining_axes
         )
@@ -231,7 +235,10 @@ class SelectChannel(ProcessingTool):
 
     row_consumption = RowConsumption.MAPPED
     display_name = "Select Channel"
-    documentation = "Select one validated zero-based C index from a declared layout."
+    documentation = (
+        "Select one zero-based C index from a declared layout. Calibrated TIFF inputs "
+        "produce OME-TIFF with the retained spatial axes, voxel sizes, and units."
+    )
     category = Category.IMAGE_PROCESSING
     tags = ["io", "dimension-selection", "channel"]
     environment = GENERAL_ENV
@@ -245,16 +252,28 @@ class SelectChannel(ProcessingTool):
         output_image: Annotated[Path, ImageSpec(semantics={Semantic.INTENSITY}), GUIMeta(display_name="Selected channel")] = Template("{input_image.stem}_c{channel}{ext}")
 
     def process_row(self, arguments: Arguments, *, context: Any = None) -> Any:
-        selected, remaining_axes = select_indices(
-            read_raster(arguments.input_image),
-            axis_order=arguments.layout,
-            selections={"C": arguments.channel},
+        source = Path(arguments.input_image)
+        path = Path(arguments.output_image)
+        image = read_raster(source)
+        layout = normalize_axis_order(arguments.layout, image.shape)
+        metadata = inspect_image(source) if is_tiff_path(source) else None
+        calibrated = metadata is not None and any(
+            size is not None for size in metadata.pixel_sizes.values()
         )
-        return self.Outputs(
-            output_image=write_raster(
-                selected, arguments.output_image, axes=remaining_axes
-            )
+        if calibrated and metadata is not None:
+            reported_axes = usable_axis_order(metadata)
+            if reported_axes is not None and reported_axes != layout:
+                raise ValueError(f"Declared layout {layout} differs from calibrated TIFF axes {reported_axes}.")
+            if not is_tiff_path(path):
+                raise ValueError("Select calibrated channels into TIFF to preserve physical pixel sizes.")
+        selected, axes = select_indices(
+            image, axis_order=layout, selections={"C": arguments.channel}
         )
+        if calibrated or is_ome_tiff_path(path):
+            return self.Outputs(output_image=write_ome_tiff(
+                selected, path, axes, calibration=metadata,
+            ))
+        return self.Outputs(output_image=write_raster(selected, path, axes=axes))
 
 
 class SelectZRange(ProcessingTool):

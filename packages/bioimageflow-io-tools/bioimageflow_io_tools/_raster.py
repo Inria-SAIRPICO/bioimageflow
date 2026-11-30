@@ -21,6 +21,7 @@ def read_scene(input_image: Path | str, scene: int) -> Any:
         import tifffile
 
         with tifffile.TiffFile(path) as tif:
+            # A scene is a complete TIFF series, not one Z plane or timepoint.
             scene_count = len(tif.series)
             if scene < scene_count:
                 return tif.series[scene].asarray()
@@ -55,6 +56,7 @@ def write_raster(
     kwargs: dict[str, Any] = {}
     if is_tiff_path(path):
         if normalized_axes is not None:
+            # Explicit axes override shape-based RGB guesses for narrow stacks.
             kwargs["photometric"] = "rgb" if normalized_axes.endswith("S") else "minisblack"
             kwargs["metadata"] = {"axes": normalized_axes}
         elif is_grayscale_stack(array):

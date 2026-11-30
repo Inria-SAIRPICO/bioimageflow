@@ -210,7 +210,7 @@ For a coordinated Core/SDK release, pass ordinary exact-commit CI, canonical Cor
 Both package tags may identify the same reviewed commit, with publication dispatched as two dependency-ordered selections.
 The default `all` gate preserves each complete suite and scheduled validation unchanged.
 For a changed supported runtime, the Complete workflow accepts a fixed `runtime_gate` with `suite=model-runtimes` and requires the selected actual case to pass without skips.
-InstanSeg, Nagini API, and LapTrack gates prepare isolated direct runtimes from their public recipes; StarDist keeps its managed worker boundary.
+InstanSeg, Nagini API, and LapTrack gates prepare isolated direct runtimes from their public recipes; The `stardist`, `cellpose3`, and `cellpose-sam` gates exercise managed workers. The Cellpose gates require volumetric inference with XY pooling, global normalization, flow smoothing, and native-grid mask restoration.
 The Nagini API gate proves its adapter interface, not model inference, and external-binary evidence requires all eight SAIRPICO cases.
 
 Preview the release set after CI succeeds:

@@ -35,6 +35,10 @@ Default label-output paths use TIFF so label IDs are not written to an unsuitabl
 - [InstanSegSegment](tools/instanseg_segmenter.md): nuclei or cell segmentation with a named or local model.
 - [Nagini3DSegment](tools/nagini3d_segmenter.md): volumetric labels, probabilities, parametric surfaces, and curvature.
 
+## Calibrated volume segmentation
+
+- [Intranuclear filament candidates](workflows/intranuclear_filament_candidates.md): controlled Cellpose 3D nuclear segmentation and classical enhancement, shape filtering, and candidate grouping.
+
 ## Demo Workflow
 
 - [BBBC038 segmentation benchmark](workflows/bbbc038_segmentation_benchmark.md):

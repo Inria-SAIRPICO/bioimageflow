@@ -18,7 +18,14 @@ from bioimageflow_core import (
     Template,
 )
 
-from ._arrays import finite_float, object_count, validate_image, validate_labels, write_labels
+from ._arrays import finite_float, object_count, validate_image
+from ._cellpose import (
+    CellposeSamplingInputs,
+    cellpose_layout,
+    prepare_cellpose,
+    restore_cellpose_labels,
+)
+from ._tiff import read_image, write_scalar_tiff
 
 
 cellpose_sam_env = EnvironmentSpec(
@@ -32,7 +39,7 @@ cellpose_sam_env = EnvironmentSpec(
             "packaging==26.2",
             "tifffile==2026.6.1",
         ],
-    }
+    },
 )
 
 
@@ -41,7 +48,9 @@ class CellposeSAM(ProcessingTool):
 
     row_consumption = RowConsumption.MAPPED
     display_name = "Cellpose-SAM"
-    documentation = "Segment cells or nuclei using Cellpose-SAM and write a label mask."
+    documentation = (
+        "Segment cells or nuclei in 2D or 3D using Cellpose-SAM and write a label mask."
+    )
     category = Category.SEGMENTATION
     tags = ["segmentation", "cellpose", "sam", "deep learning"]
     environment = cellpose_sam_env
@@ -61,22 +70,29 @@ class CellposeSAM(ProcessingTool):
         if self._cached_model is None or self._model_cache_key != pretrained_model:
             from cellpose import models  # type: ignore
 
+            # Reuse weights across mapped rows, but release the previous model
+            # before loading a different selection into this tool instance.
             self.clear_model_cache()
             model = models.CellposeModel(pretrained_model=pretrained_model)
             self._cached_model = model
             self._model_cache_key = pretrained_model
         return self._cached_model
 
-    class Inputs(IOModel):
+    class Inputs(CellposeSamplingInputs):
         input_image: Annotated[
             Path,
             ImageSpec(
                 semantics={Semantic.INTENSITY},
-                layouts={Layout.PLANAR, Layout.PLANAR_CHANNEL},
+                layouts={
+                    Layout.PLANAR,
+                    Layout.PLANAR_CHANNEL,
+                    Layout.VOLUMETRIC,
+                    Layout.VOLUMETRIC_CHANNEL,
+                },
             ),
             GUIMeta(
                 display_name="Input image",
-                description="2D intensity image to segment.",
+                description="2D or 3D intensity image. Enable do_3D for volumes.",
                 connectable=Connectable.BY_DEFAULT,
             ),
         ]
@@ -87,12 +103,38 @@ class CellposeSAM(ProcessingTool):
                 description="Cellpose-SAM built-in model name or checkpoint path.",
             ),
         ] = "cpsam_v2"
-        diameter: Annotated[float, GUIMeta(min=0.0, max=500.0, step=0.5)] = 0.0
+        diameter: Annotated[
+            float,
+            GUIMeta(
+                description="Approximate object diameter in native XY pixels. Zero uses the runtime default.",
+                min=0.0,
+                max=500.0,
+                step=0.5,
+            ),
+        ] = 0.0
+        do_3D: Annotated[
+            bool,
+            GUIMeta(
+                display_name="3D segmentation",
+                description="Segment a ZYX volume, optionally with channels first or last.",
+                group="general",
+            ),
+        ] = False
+        anisotropy: Annotated[
+            float,
+            GUIMeta(
+                display_name="Z anisotropy",
+                description="Native Z spacing divided by native XY spacing, unless metadata-derived anisotropy is enabled.",
+                min=0.01,
+                step=0.1,
+                group="advanced",
+            ),
+        ] = 1.0
         channel_axis: Annotated[
             Literal["first", "last"],
             GUIMeta(
                 display_name="Channel axis",
-                description="Location of the channel axis in three-dimensional input images.",
+                description="Channel axis for CYX/YXC (2D) or CZYX/ZYXC (3D) images.",
             ),
         ] = "last"
         flow_threshold: Annotated[float, GUIMeta(min=0.0, max=1.0, step=0.05)] = 0.4
@@ -101,27 +143,35 @@ class CellposeSAM(ProcessingTool):
     class Outputs(IOModel):
         mask: Annotated[
             Path,
-            ImageSpec(semantics={Semantic.LABEL}, layouts={Layout.PLANAR}),
+            ImageSpec(
+                semantics={Semantic.LABEL}, layouts={Layout.PLANAR, Layout.VOLUMETRIC}
+            ),
             GUIMeta(display_name="Segmentation mask"),
         ] = Template("{input_image.stem}_cellpose_sam_mask.tif")
         cell_count: Annotated[int, GUIMeta(display_name="Object count")]
 
     def process_row(self, arguments: Arguments, *, context: Any = None) -> Any:
-        import imageio.v3 as iio
-        import numpy as np
-
-        image = validate_image(
-            iio.imread(str(arguments.input_image)),
-            name="input_image",
-            dimensions=(2, 3),
-        )
+        image, metadata = read_image(arguments.input_image)
+        image = validate_image(image, name="input_image", dimensions=(2, 3, 4))
         pretrained_model = str(arguments.pretrained_model).strip()
         if not pretrained_model:
             raise ValueError("pretrained_model must not be empty.")
-        diameter_value = finite_float(arguments.diameter, name="diameter")
-        if diameter_value < 0:
-            raise ValueError("diameter must be greater than or equal to zero.")
-        diameter = diameter_value if diameter_value > 0 else None
+        do_3D = getattr(arguments, "do_3D", False)
+        channel_axis, z_axis, expected_shape = cellpose_layout(
+            image, do_3D=do_3D, channel_axis=str(arguments.channel_axis)
+        )
+        spatial_axes = "ZYX" if do_3D else "YX"
+        axes = spatial_axes
+        if channel_axis is not None:
+            axes = f"C{axes}" if channel_axis == 0 else f"{axes}C"
+        image, factor, settings = prepare_cellpose(
+            image,
+            arguments,
+            axes=axes,
+            metadata=metadata,
+            channel_axis=channel_axis,
+            do_3D=do_3D,
+        )
         flow_threshold = finite_float(arguments.flow_threshold, name="flow_threshold")
         cellprob_threshold = finite_float(
             arguments.cellprob_threshold,
@@ -131,38 +181,27 @@ class CellposeSAM(ProcessingTool):
             raise ValueError("flow_threshold must be between 0 and 1.")
         if not -6.0 <= cellprob_threshold <= 6.0:
             raise ValueError("cellprob_threshold must be between -6 and 6.")
-        channel_axis_name = str(arguments.channel_axis)
-        if channel_axis_name not in {"first", "last"}:
-            raise ValueError("channel_axis must be 'first' or 'last'.")
-        channel_axis = None
-        expected_shape = image.shape
-        if image.ndim == 3:
-            channel_axis = 0 if channel_axis_name == "first" else 2
-            channel_count = image.shape[channel_axis]
-            if channel_count < 1 or channel_count > 4:
-                raise ValueError(
-                    "Three-dimensional Cellpose-SAM input must have one to four channels "
-                    f"on the declared channel axis; got shape {image.shape}."
-                )
-            expected_shape = tuple(
-                size for axis, size in enumerate(image.shape) if axis != channel_axis
-            )
         model = self._get_model(pretrained_model)
         result = model.eval(
             image,
-            diameter=diameter,
             channel_axis=channel_axis,
+            z_axis=z_axis,
+            do_3D=do_3D,
             flow_threshold=flow_threshold,
             cellprob_threshold=cellprob_threshold,
+            **settings,
         )
         masks = result[0] if isinstance(result, tuple) else result
-        masks = validate_labels(
+        labels = restore_cellpose_labels(
             masks,
+            spatial_shape=expected_shape,
+            factor=factor,
             name="Cellpose-SAM mask",
-            dimensions=(2,),
-            expected_shape=expected_shape,
         )
-
-        mask_path = Path(arguments.mask)
-        write_labels(mask_path, np.asarray(masks, dtype=np.uint32))
-        return self.Outputs(mask=mask_path, cell_count=object_count(masks))
+        mask_path = write_scalar_tiff(
+            arguments.mask,
+            labels,
+            spatial_axes,
+            calibration=metadata.calibration if metadata is not None else {},
+        )
+        return self.Outputs(mask=mask_path, cell_count=object_count(labels))

@@ -164,6 +164,8 @@ def _reported_axes(reader_axes: str, shape: tuple[int, ...]) -> str:
 
 
 def _conservative_axes(shape: tuple[int, ...]) -> str:
+    # Shape alone cannot distinguish a Z stack from timepoints or channels.
+    # Preserve that uncertainty so OME conversion can require explicit axes.
     if len(shape) == 2:
         return "YX"
     if len(shape) >= 2:
@@ -201,6 +203,7 @@ def _parse_ome_xml(
         value = pixels.attrib.get(f"PhysicalSize{axis}")
         pixel_sizes[axis] = float(value) if value is not None else None
         if value is not None:
+            # OME uses micrometers when a physical size has no explicit unit.
             pixel_size_units[axis] = pixels.attrib.get(f"PhysicalSize{axis}Unit", "µm")
     channel_names = []
     for index, channel in enumerate(pixels.findall("{*}Channel")):
